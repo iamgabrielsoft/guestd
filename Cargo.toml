@@ -1,0 +1,13 @@
+[package]
+name = "guestd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96.0"
+license = "Apache-2.0"
+description = "Firecracker guest init and workload supervisor for SpaceScale"
+repository = "https://github.com/spacescale/guestd"
+readme = "README.md"
+publish = false
+
+[dependencies]
+libc = "0.2"
