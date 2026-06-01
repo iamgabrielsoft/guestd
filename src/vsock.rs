@@ -7,19 +7,48 @@
 use crate::control::{self, FrameKind};
 use std::fs::File;
 use std::io::{self, Write};
+use thiserror::Error;
 
-/// Linux vsock Context ID for the Firecracker host endpoint.
+/// Errors that can occur while opening or writing guest-to-host vsock channels.
+#[derive(Debug, Error)]
+pub enum VsockError {
+    #[error("vsock is only available on Linux")]
+    Unsupported,
+
+    #[error("failed to create vsock socket for port {port}: {source}")]
+    CreateSocket {
+        port: u32,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("failed to connect vsock port {port}: {source}")]
+    Connect {
+        port: u32,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error(transparent)]
+    Control(#[from] control::ControlError),
+
+    #[error("failed to write control frame: {source}")]
+    WriteControl {
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("failed to write log bytes: {source}")]
+    WriteLog {
+        #[source]
+        source: io::Error,
+    },
+}
+
 pub const HOST_CID: u32 = 2;
-
-/// Host vsock port for framed guestd control messages.
 pub const CONTROL_PORT: u32 = 10000;
-
-/// Host vsock port for raw guestd log bytes.
 pub const LOG_PORT: u32 = 10001;
 
-/// Connected guest-to-host communication channels.
-///
-/// The control stream is framed protocol data; the log stream is raw bytes.
 pub struct Channels {
     control: File,
     log: File,
@@ -31,52 +60,44 @@ pub struct Channels {
 /// `LOG_PORT`. The returned `Channels` value owns both connected file
 /// descriptors and closes them automatically when dropped.
 ///
-/// If `AF_VSOCK` is unavailable, this returns `io::ErrorKind::Unsupported`. On
+/// If `AF_VSOCK` is unavailable, this returns `VsockError::Unsupported`. On
 /// Linux, failures usually mean the host side did not create the matching
 /// Firecracker vsock listener, the guest kernel lacks vsock support, or the
 /// socket syscall/connect syscall returned an OS error.
-pub fn connect_channels() -> io::Result<Channels> {
+pub fn connect_channels() -> Result<Channels, VsockError> {
     Ok(Channels {
         control: connect_port(CONTROL_PORT)?,
         log: connect_port(LOG_PORT)?,
     })
 }
 
-/// Sends the initial Hello frame on the control channel.
-///
-/// `Hello` is a framed control message, not plain text. It goes to
-/// `CONTROL_PORT` so `scaled` can decode it as part of the guest lifecycle
-/// protocol.
-pub fn send_hello(channels: &mut Channels) -> io::Result<()> {
+pub fn send_hello(channels: &mut Channels) -> Result<(), VsockError> {
     write_frame(&mut channels.control, FrameKind::Hello, &[])
 }
 
-/// Writes raw log bytes to the log channel.
-///
-/// Log data is not framed by the control protocol. The bytes are written exactly
-/// as provided, so callers should include their own newline when they want
-/// line-oriented output.
-pub fn write_log(channels: &mut Channels, message: &[u8]) -> io::Result<()> {
-    channels.log.write_all(message)
+pub fn write_log(channels: &mut Channels, message: &[u8]) -> Result<(), VsockError> {
+    channels
+        .log
+        .write_all(message)
+        .map_err(|source| VsockError::WriteLog { source })
 }
 
-fn write_frame<W: Write>(writer: &mut W, kind: FrameKind, payload: &[u8]) -> io::Result<()> {
-    // The wire header stores payload length as u32. Reject larger payloads
-    // instead of truncating the length and desynchronizing scaled's decoder.
-    let payload_len = u32::try_from(payload.len()).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "control frame payload is too large",
-        )
-    })?;
-
-    let header = control::encode_header(kind, payload_len);
-    writer.write_all(&header)?;
-    writer.write_all(payload)
+fn write_frame<W: Write>(
+    writer: &mut W,
+    kind: FrameKind,
+    payload: &[u8],
+) -> Result<(), VsockError> {
+    let header = control::encode_header(kind, payload.len())?;
+    writer
+        .write_all(&header)
+        .map_err(|source| VsockError::WriteControl { source })?;
+    writer
+        .write_all(payload)
+        .map_err(|source| VsockError::WriteControl { source })
 }
 
 #[cfg(target_os = "linux")]
-fn connect_port(port: u32) -> io::Result<File> {
+fn connect_port(port: u32) -> Result<File, VsockError> {
     use std::os::fd::FromRawFd;
 
     // SAFETY: This block crosses the Rust/libc boundary to create and connect a
@@ -88,7 +109,10 @@ fn connect_port(port: u32) -> io::Result<File> {
         let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
 
         if fd < 0 {
-            return Err(io::Error::last_os_error());
+            return Err(VsockError::CreateSocket {
+                port,
+                source: io::Error::last_os_error(),
+            });
         }
 
         // Vsock addresses use a Context ID plus port instead of IP plus port.
@@ -103,9 +127,6 @@ fn connect_port(port: u32) -> io::Result<File> {
 
         let rc = libc::connect(
             fd,
-            // connect(2) takes the generic sockaddr pointer used by all socket
-            // families; the length argument tells Linux this is really a
-            // sockaddr_vm layout.
             &addr as *const libc::sockaddr_vm as *const libc::sockaddr,
             std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
         );
@@ -113,7 +134,7 @@ fn connect_port(port: u32) -> io::Result<File> {
         if rc < 0 {
             let err = io::Error::last_os_error();
             libc::close(fd);
-            return Err(err);
+            return Err(VsockError::Connect { port, source: err });
         }
 
         Ok(File::from_raw_fd(fd))
@@ -121,13 +142,10 @@ fn connect_port(port: u32) -> io::Result<File> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn connect_port(_port: u32) -> io::Result<File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "vsock is only available on Linux",
-    ))
+fn connect_port(_port: u32) -> Result<File, VsockError> {
+    Err(VsockError::Unsupported)
 }
-
+#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,11 +163,7 @@ mod tests {
     fn writes_fatal_frame_with_payload() {
         let mut out = Vec::new();
         write_frame(&mut out, FrameKind::Fatal, b"fatal").unwrap();
-        assert_eq!(
-            out,
-            [
-                b'S', b'C', b'D', b'T', 1, 2, 0, 0, 0, 5, b'f', b'a', b't', b'a', b'l',
-            ]
-        );
+
+        assert_eq!(out, [b'S', b'C', b'D', b'T', 1, 2, 0, 0, 0, 5, b'f', b'a', b't', b'a', b'l', ]);
     }
 }

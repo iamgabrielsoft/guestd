@@ -7,6 +7,40 @@
 #[cfg(target_os = "linux")]
 use std::ffi::CString;
 use std::io;
+use thiserror::Error;
+
+/// Errors that can occur while preparing essential guest filesystems.
+#[derive(Debug, Error)]
+pub enum MountError {
+    /// Creating the target directory for a mount failed.
+    #[error("failed to create mount point {target}")]
+    CreateMountPoint {
+        target: &'static str,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A static mount argument contained an interior NUL byte and cannot be
+    /// passed to the C `mount(2)` ABI.
+    #[error("invalid C string for mount field {field}")]
+    InvalidCString {
+        field: &'static str,
+        #[source]
+        source: std::ffi::NulError,
+    },
+
+    /// Linux rejected the mount syscall for the target mount point.
+    #[error("failed to mount {target}")]
+    Mount {
+        target: &'static str,
+        #[source]
+        source: io::Error,
+    },
+
+    /// The current target OS does not provide Linux mount semantics.
+    #[error("mounting guest filesystems requires Linux")]
+    Unsupported,
+}
 
 #[cfg(target_os = "linux")]
 struct MountSpec {
@@ -116,9 +150,12 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
 
 #[cfg(target_os = "linux")]
 /// Mounts the essential Linux pseudo-filesystems required by guestd.
-pub fn mount_essential() -> io::Result<()> {
+pub fn mount_essential() -> Result<(), MountError> {
     for spec in ESSENTIAL_MOUNTS {
-        std::fs::create_dir_all(spec.target)?;
+        std::fs::create_dir_all(spec.target).map_err(|source| MountError::CreateMountPoint {
+            target: spec.target,
+            source,
+        })?;
         mount_one(spec)?;
     }
 
@@ -126,30 +163,28 @@ pub fn mount_essential() -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn mount_essential() -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "mounting guest file system is not supported by os",
-    ))
+/// Reports that essential guest filesystem setup requires Linux.
+pub fn mount_essential() -> Result<(), MountError> {
+    Err(MountError::Unsupported)
 }
 
 #[cfg(target_os = "linux")]
-fn cstring(value: &str) -> io::Result<CString> {
-    CString::new(value).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
+fn cstring(field: &'static str, value: &str) -> Result<CString, MountError> {
+    CString::new(value).map_err(|source| MountError::InvalidCString { field, source })
 }
 
 #[cfg(target_os = "linux")]
-fn mount_one(spec: &MountSpec) -> io::Result<()> {
+fn mount_one(spec: &MountSpec) -> Result<(), MountError> {
     // libc::mount is a C/Linux function, so it cannot take Rust string values
     // directly. Convert each Rust string into a nul-terminated C string first.
-    let source = cstring(spec.source)?;
-    let target = cstring(spec.target)?;
-    let fstype = cstring(spec.fstype)?;
+    let source = cstring("source", spec.source)?;
+    let target = cstring("target", spec.target)?;
+    let fstype = cstring("fstype", spec.fstype)?;
 
     // Mount options are optional. When this MountSpec has options, convert them
     // to a C string too; otherwise keep the value as None.
     let data = match spec.data {
-        Some(value) => Some(cstring(value)?),
+        Some(value) => Some(cstring("data", value)?),
         None => None,
     };
 
@@ -177,7 +212,6 @@ fn mount_one(spec: &MountSpec) -> io::Result<()> {
         )
     };
 
-    // Linux mount(2) returns 0 when the mount succeeds.
     if rc == 0 {
         return Ok(());
     }
@@ -192,5 +226,8 @@ fn mount_one(spec: &MountSpec) -> io::Result<()> {
         return Ok(());
     }
 
-    Err(err)
+    Err(MountError::Mount {
+        target: spec.target,
+        source: err,
+    })
 }
