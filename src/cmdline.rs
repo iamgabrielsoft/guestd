@@ -6,6 +6,7 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::Ipv4Addr;
+use thiserror::Error;
 
 /// Maximum accepted `/proc/cmdline` size before parsing bootstrap settings.
 pub const MAX_CMDLINE_BYTES: usize = 1024;
@@ -13,35 +14,72 @@ pub const MAX_CMDLINE_BYTES: usize = 1024;
 /// Bootstrap network settings passed from scaled through the kernel command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bootstrap {
+    /// IPv4 address assigned to the primary guest interface.
     pub ipv4_addr: Ipv4Addr,
+    /// CIDR prefix length for `ipv4_addr`.
     pub prefix_len: u8,
+    /// Host-side gateway address used as the guest default route.
     pub gateway: Ipv4Addr,
+    /// Firecracker metadata service address visible from inside the guest.
     pub mmds_addr: Ipv4Addr,
 }
 
 /// Errors that can occur while reading and parsing bootstrap settings.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ReadError {
-    Io(io::Error),
+    /// Reading `/proc/cmdline` failed before parsing could start.
+    #[error("failed to read /proc/cmdline: {0}")]
+    Io(#[from] io::Error),
+
+    /// The command line exceeded the fixed bootstrap input limit.
+    #[error("kernel command line is too long")]
     CmdlineTooLong,
-    Parse(ParseError),
+
+    /// `/proc/cmdline` was read successfully, but `guestd.*` keys were invalid.
+    #[error("invalid guestd bootstrap command line: {0}")]
+    Parse(#[from] ParseError),
 }
 
 /// Parse errors for the `guestd.*` kernel command-line namespace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ParseError {
+    #[error("empty kernel command line")]
     EmptyCmdline,
+
+    #[error("missing guestd.ipv4")]
     MissingIpv4,
+
+    #[error("missing guestd.gateway")]
     MissingGateway,
+
+    #[error("missing guestd.mmds")]
     MissingMmds,
+
+    #[error("duplicate guestd.ipv4")]
     DuplicateIpv4,
+
+    #[error("duplicate guestd.gateway")]
     DuplicateGateway,
+
+    #[error("duplicate guestd.mmds")]
     DuplicateMmds,
+
+    #[error("empty guestd value")]
     EmptyValue,
+
+    #[error("missing IPv4 prefix length")]
     MissingPrefixLen,
+
+    #[error("invalid IPv4 prefix length")]
     InvalidPrefixLen,
+
+    #[error("invalid guest IPv4 address")]
     InvalidIpv4,
+
+    #[error("invalid gateway IPv4 address")]
     InvalidGateway,
+
+    #[error("invalid MMDS IPv4 address")]
     InvalidMmds,
 }
 
@@ -56,11 +94,10 @@ pub enum ParseError {
 /// command line is reported as `ReadError::CmdlineTooLong` instead of being
 /// silently truncated before parsing.
 pub fn read_bootstrap() -> Result<Bootstrap, ReadError> {
-    let file = File::open("/proc/cmdline").map_err(ReadError::Io)?;
+    let file = File::open("/proc/cmdline")?;
     let mut raw = String::new();
     file.take((MAX_CMDLINE_BYTES + 1) as u64)
-        .read_to_string(&mut raw)
-        .map_err(ReadError::Io)?;
+        .read_to_string(&mut raw)?;
 
     if raw.len() > MAX_CMDLINE_BYTES {
         return Err(ReadError::CmdlineTooLong);
@@ -190,10 +227,8 @@ mod tests {
 
     #[test]
     fn parses_valid_bootstrap() {
-        let parsed = parse(
-            "ro quiet guestd.ipv4=172.16.0.2/30 guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254",
-        )
-            .unwrap();
+        let parsed =
+            parse("ro quiet guestd.ipv4=172.16.0.2/30 guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254").unwrap();
 
         assert_eq!(
             parsed,
@@ -211,7 +246,7 @@ mod tests {
         let parsed = parse(
             "ro console=ttyS0 panic=-1 guestd.ipv4=10.0.0.2/24 guestd.gateway=10.0.0.1 guestd.mmds=169.254.169.254",
         )
-            .unwrap();
+        .unwrap();
 
         assert_eq!(
             parsed,
