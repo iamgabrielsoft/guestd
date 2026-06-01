@@ -1,62 +1,50 @@
 //! guestd binary entrypoint for the early Linux guest bootstrap path.
 //!
-//! The entrypoint verifies it is running as PID 1, connects the guest-to-host
-//! vsock channels, mounts essential pseudo-filesystems, parses kernel
-//! command-line bootstrap settings, reports readiness to the host, and then
-//! waits for later supervisor work.
+//! The entrypoint starts a current-thread async runtime, verifies it is running
+//! as PID 1, connects the guest-to-host vsock channels, mounts essential
+//! pseudo-filesystems, parses kernel command-line bootstrap settings, reports
+//! readiness to the host, and then waits for later supervisor work.
 
-use guestd::{cmdline, mounts, vsock};
-use std::io;
+use guestd::{cmdline, mounts, network, vsock};
+use thiserror::Error;
 
-fn main() {
-    if let Err(err) = run() {
-        eprintln!("guestd: fatal bootstrap error: {err}");
-        std::process::exit(1);
-    }
+#[derive(Debug, Error)]
+enum BootError {
+    #[error("guestd must run as pid 1")]
+    NotPid1,
+
+    #[error(transparent)]
+    Cmdline(#[from] cmdline::ReadError),
+
+    #[error(transparent)]
+    Mounts(#[from] mounts::MountError),
+
+    #[error(transparent)]
+    Vsock(#[from] vsock::VsockError),
+
+    #[error(transparent)]
+    Network(#[from] network::NetworkError),
 }
 
-fn run() -> io::Result<()> {
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), BootError> {
     if std::process::id() != 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "guestd must run as pid 1",
-        ));
+        return Err(BootError::NotPid1);
     }
 
     let mut channels = vsock::connect_channels()?;
     vsock::send_hello(&mut channels)?;
     mounts::mount_essential()?;
 
-    let _bootstrap = cmdline::read_bootstrap().map_err(|err| match err {
-        cmdline::ReadError::Io(err) => err,
-        cmdline::ReadError::CmdlineTooLong => io::Error::new(
-            io::ErrorKind::InvalidData,
-            "kernel command line is too long",
-        ),
-        cmdline::ReadError::Parse(err) => io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid guestd bootstrap command line: {err:?}"),
-        ),
-    })?;
+    let bootstrap = cmdline::read_bootstrap()?;
+
+    network::configure(bootstrap).await?;
     vsock::write_log(&mut channels, b"guestd: bootstrap ready\n")?;
 
-    wait_forever()
+    wait_forever().await
 }
 
-#[cfg(target_os = "linux")]
-fn wait_forever() -> ! {
-    loop {
-        // SAFETY: pause(2) has no Rust aliasing or memory-safety requirements;
-        // it only blocks until Linux delivers a signal to this process.
-        unsafe {
-            libc::pause();
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn wait_forever() -> ! {
-    loop {
-        std::thread::park();
-    }
+async fn wait_forever() -> ! {
+    std::future::pending::<()>().await;
+    unreachable!("pending future returned")
 }

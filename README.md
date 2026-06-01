@@ -12,7 +12,7 @@ Firecracker guest init and workload supervisor for SpaceScale.
 - vsock control/log channel connection helpers
 - Linux kernel command-line bootstrap parsing for `guestd.*` keys
 - essential Linux pseudo-filesystem mount setup
-- PID 1 bootstrap wiring for hello, mounts, bootstrap parsing, and readiness log
+- PID 1 bootstrap wiring on a current-thread async runtime for hello, mounts, bootstrap parsing, and readiness log
 
 
 
