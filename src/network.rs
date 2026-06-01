@@ -11,7 +11,6 @@ use std::io;
 use std::net::Ipv4Addr;
 use thiserror::Error;
 
-/// Errors that can occur while configuring the guest network stack.
 #[derive(Debug, Error)]
 pub enum NetworkError {
     #[error("guest network configuration requires Linux")]

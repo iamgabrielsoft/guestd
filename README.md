@@ -13,7 +13,6 @@ Firecracker guest init and workload supervisor for SpaceScale.
 - Linux kernel command-line bootstrap parsing for `guestd.*` keys
 - essential Linux pseudo-filesystem mount setup
 - Linux guest network setup for loopback, eth0 static IPv4, and the default route
-- PID 1 bootstrap wiring on a current-thread async runtime for hello, mounts, bootstrap parsing, and readiness log
 
 
 
