@@ -22,7 +22,7 @@ During early boot, `guestd` currently does the following work:
 - reports bootstrap readiness over the log channel
 - waits forever so the guest has a real init process
 
-This is intentionally a narrow foundation. Workload launch, long-running log shipping, shutdown/status reporting, and
+This is intentionally a narrow foundation. Workload launch, long-running log shipping, shutdown andstatus reporting, and
 future Machine capabilities will be built on top of this boot path.
 
 
