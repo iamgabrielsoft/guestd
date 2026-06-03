@@ -22,25 +22,10 @@ During early boot, `guestd` currently does the following work:
 - reports bootstrap readiness over the log channel
 - waits forever so the guest has a real init process
 
-This is intentionally a narrow foundation. Workload launch, long-running log shipping, shutdown/status reporting, and
+This is intentionally a narrow foundation. Workload launch, long-running log shipping, shutdown andstatus reporting, and
 future Machine capabilities will be built on top of this boot path.
 
-## Boot Flow
 
-The current boot flow is linear and deliberately easy to follow:
-
-1. Check that `guestd` is PID 1.
-2. Connect to the host vsock control and log ports.
-3. Send the hello control frame expected by `scaled`.
-4. Mount `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, and related pseudo-filesystems.
-5. Read and parse the `guestd.*` kernel command-line values.
-6. Configure guest networking from those boot values.
-7. Fetch MMDSv2 metadata from Firecracker.
-8. Write the bootstrap readiness log line.
-9. Wait forever as the guest init process.
-
-Each step fails the boot path if its required setup cannot be completed. That is intentional because silent partial
-boot is harder to debug than a direct failure with a specific error.
 
 ## Host/Guest Contract
 
