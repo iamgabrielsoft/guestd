@@ -5,3 +5,4 @@ pub mod control;
 pub mod mounts;
 pub mod network;
 pub mod vsock;
+pub mod mmds;
