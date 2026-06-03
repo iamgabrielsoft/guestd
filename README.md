@@ -91,3 +91,6 @@ microVM workspace as `guestd.log`. If `guestd` fails before the log channel is r
 error to stderr. In Firecracker this is visible through the serial or jailed process diagnostics, depending on how the
 VM was launched. The normal success path is intentionally quiet. It should report lifecycle checkpoints,
 not every syscall or internal step.
+
+## Contributing
+Please read the contrbuting guidelines before contributing
