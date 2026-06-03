@@ -68,9 +68,7 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
         target: "/proc",
         fstype: "proc",
         source: "proc",
-        flags: libc::MS_NOSUID as libc::c_ulong
-            | libc::MS_NODEV as libc::c_ulong
-            | libc::MS_NOEXEC as libc::c_ulong,
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: None,
     },
     MountSpec {
@@ -80,9 +78,7 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
         target: "/sys",
         fstype: "sysfs",
         source: "sysfs",
-        flags: libc::MS_NOSUID as libc::c_ulong
-            | libc::MS_NODEV as libc::c_ulong
-            | libc::MS_NOEXEC as libc::c_ulong,
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: None,
     },
     MountSpec {
@@ -109,9 +105,7 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
         target: "/dev/mqueue",
         fstype: "mqueue",
         source: "mqueue",
-        flags: libc::MS_NOSUID as libc::c_ulong
-            | libc::MS_NODEV as libc::c_ulong
-            | libc::MS_NOEXEC as libc::c_ulong,
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: None,
     },
     MountSpec {
@@ -120,9 +114,7 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
         target: "/dev/shm",
         fstype: "tmpfs",
         source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong
-            | libc::MS_NODEV as libc::c_ulong
-            | libc::MS_NOEXEC as libc::c_ulong,
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: Some("mode=1777,size=64M"),
     },
     MountSpec {
@@ -131,9 +123,7 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
         target: "/run",
         fstype: "tmpfs",
         source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong
-            | libc::MS_NODEV as libc::c_ulong
-            | libc::MS_NOEXEC as libc::c_ulong,
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: Some("mode=0755,size=16M"),
     },
     MountSpec {
@@ -152,10 +142,8 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
 /// Mounts the essential Linux pseudo-filesystems required by guestd.
 pub fn mount_essential() -> Result<(), MountError> {
     for spec in ESSENTIAL_MOUNTS {
-        std::fs::create_dir_all(spec.target).map_err(|source| MountError::CreateMountPoint {
-            target: spec.target,
-            source,
-        })?;
+        std::fs::create_dir_all(spec.target)
+            .map_err(|source| MountError::CreateMountPoint { target: spec.target, source })?;
         mount_one(spec)?;
     }
 
@@ -195,22 +183,12 @@ fn mount_one(spec: &MountSpec) -> Result<(), MountError> {
     // `as_ref()` borrows the CString so it stays alive for the mount call, and
     // `cast()` changes `*const c_char` into the generic `*const c_void` type
     // expected by the C/Linux ABI without changing the address.
-    let data_ptr: *const libc::c_void = data
-        .as_ref()
-        .map_or(std::ptr::null(), |value| value.as_ptr().cast());
+    let data_ptr: *const libc::c_void = data.as_ref().map_or(std::ptr::null(), |value| value.as_ptr().cast());
 
     // SAFETY: All pointers passed to mount(2) come from CString values created
     // above. Those CStrings are still alive for the whole call, so their
     // pointers are valid and nul-terminated while the kernel reads them.
-    let rc = unsafe {
-        libc::mount(
-            source.as_ptr(),
-            target.as_ptr(),
-            fstype.as_ptr(),
-            spec.flags,
-            data_ptr,
-        )
-    };
+    let rc = unsafe { libc::mount(source.as_ptr(), target.as_ptr(), fstype.as_ptr(), spec.flags, data_ptr) };
 
     if rc == 0 {
         return Ok(());
@@ -226,8 +204,5 @@ fn mount_one(spec: &MountSpec) -> Result<(), MountError> {
         return Ok(());
     }
 
-    Err(MountError::Mount {
-        target: spec.target,
-        source: err,
-    })
+    Err(MountError::Mount { target: spec.target, source: err })
 }

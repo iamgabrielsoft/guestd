@@ -5,7 +5,7 @@
 //! pseudo-filesystems, parses kernel command-line bootstrap settings, reports
 //! readiness to the host, and then waits for later supervisor work.
 
-use guestd::{cmdline, mounts, network, vsock};
+use guestd::{cmdline, mmds, mounts, network, vsock};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -24,6 +24,9 @@ enum BootError {
 
     #[error(transparent)]
     Network(#[from] network::NetworkError),
+
+    #[error(transparent)]
+    Mmds(#[from] mmds::MmdsError),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -39,6 +42,7 @@ async fn main() -> Result<(), BootError> {
     let bootstrap = cmdline::read_bootstrap()?;
 
     network::configure(bootstrap).await?;
+    let _metadata = mmds::Client::new(bootstrap.mmds_addr).fetch_boot_metadata().await?;
     vsock::write_log(&mut channels, b"guestd: bootstrap ready\n")?;
 
     wait_forever().await
