@@ -53,14 +53,9 @@ pub enum FrameKind {
 /// `payload.len()`. The wire format only has four bytes for the length, so this
 /// function rejects values larger than `u32::MAX` instead of truncating them and
 /// desynchronizing `scaled`'s decoder.
-pub fn encode_header(
-    kind: FrameKind,
-    payload_len: usize,
-) -> Result<[u8; HEADER_SIZE], ControlError> {
-    let payload_len = u32::try_from(payload_len).map_err(|_| ControlError::PayloadTooLarge {
-        len: payload_len,
-        max: u32::MAX as usize,
-    })?;
+pub fn encode_header(kind: FrameKind, payload_len: usize) -> Result<[u8; HEADER_SIZE], ControlError> {
+    let payload_len = u32::try_from(payload_len)
+        .map_err(|_| ControlError::PayloadTooLarge { len: payload_len, max: u32::MAX as usize })?;
 
     let mut header = [0u8; HEADER_SIZE];
 
@@ -80,18 +75,7 @@ mod tests {
     fn encodes_hello_header() {
         assert_eq!(
             encode_header(FrameKind::Hello, 0).unwrap(),
-            [
-                b'S',
-                b'C',
-                b'D',
-                b'T',
-                PROTOCOL_VERSION,
-                FrameKind::Hello as u8,
-                0,
-                0,
-                0,
-                0
-            ]
+            [b'S', b'C', b'D', b'T', PROTOCOL_VERSION, FrameKind::Hello as u8, 0, 0, 0, 0]
         );
     }
 
@@ -99,18 +83,7 @@ mod tests {
     fn encodes_fatal_header() {
         assert_eq!(
             encode_header(FrameKind::Fatal, 5).unwrap(),
-            [
-                b'S',
-                b'C',
-                b'D',
-                b'T',
-                PROTOCOL_VERSION,
-                FrameKind::Fatal as u8,
-                0,
-                0,
-                0,
-                5
-            ]
+            [b'S', b'C', b'D', b'T', PROTOCOL_VERSION, FrameKind::Fatal as u8, 0, 0, 0, 5]
         );
     }
 
@@ -119,10 +92,7 @@ mod tests {
     fn rejects_payload_length_larger_than_wire_field() {
         assert_eq!(
             encode_header(FrameKind::Hello, u32::MAX as usize + 1),
-            Err(ControlError::PayloadTooLarge {
-                len: u32::MAX as usize + 1,
-                max: u32::MAX as usize,
-            })
+            Err(ControlError::PayloadTooLarge { len: u32::MAX as usize + 1, max: u32::MAX as usize })
         );
     }
 }

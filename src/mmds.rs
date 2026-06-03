@@ -308,9 +308,7 @@ async fn read_response(stream: &mut TcpStream) -> Result<Vec<u8>, MmdsError> {
     timed_io("read MMDS response", limited.read_to_end(&mut response)).await?;
 
     if response.len() > MAX_RESPONSE_BYTES {
-        return Err(MmdsError::ResponseTooLarge {
-            max: MAX_RESPONSE_BYTES,
-        });
+        return Err(MmdsError::ResponseTooLarge { max: MAX_RESPONSE_BYTES });
     }
 
     Ok(response)
@@ -350,7 +348,9 @@ fn parse_response(method: &'static str, path: &'static str, response: Vec<u8>) -
     };
 
     if !http_version.starts_with("HTTP/") {
-        return Err(MmdsError::InvalidResponse { reason: format!("invalid HTTP version in status line {status_line:?}") });
+        return Err(MmdsError::InvalidResponse {
+            reason: format!("invalid HTTP version in status line {status_line:?}"),
+        });
     }
 
     let Some(status) = parts.next() else {
@@ -421,19 +421,21 @@ mod tests {
 
     #[test]
     fn parses_success_response_body() {
-        let body = parse_response("GET", "/version", b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1".to_vec()).unwrap();
+        let body =
+            parse_response("GET", "/version", b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1".to_vec()).unwrap();
 
         assert_eq!(body, "1");
     }
 
     #[test]
     fn rejects_error_status() {
-        let err = parse_response("GET", "/microvm_id", b"HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing".to_vec())
-            .unwrap_err();
+        let err = parse_response(
+            "GET",
+            "/microvm_id",
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing".to_vec(),
+        )
+        .unwrap_err();
 
-        assert!(matches!(
-            err,
-            MmdsError::HttpStatus { method: "GET", path: "/microvm_id", status: 404, .. }
-        ));
+        assert!(matches!(err, MmdsError::HttpStatus { method: "GET", path: "/microvm_id", status: 404, .. }));
     }
 }

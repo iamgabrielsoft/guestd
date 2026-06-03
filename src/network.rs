@@ -90,8 +90,7 @@ mod linux {
         //   route changes.
         // The third value is for unsolicited kernel messages; guestd does not
         // subscribe to network change events during boot, so it is ignored.
-        let (connection, handle, _) =
-            new_connection().map_err(|source| NetworkError::OpenNetlink { source })?;
+        let (connection, handle, _) = new_connection().map_err(|source| NetworkError::OpenNetlink { source })?;
 
         // The handle requests below only complete if the connection driver is
         // running. Spawning it lets Tokio poll the netlink socket in the
@@ -107,15 +106,8 @@ mod linux {
         let eth0_index = link_index(&handle, GUEST_INTERFACE).await?;
 
         set_link_up(&handle, LOOPBACK_INTERFACE, lo_index).await?;
-        add_ipv4_address(
-            &handle,
-            LOOPBACK_INTERFACE,
-            lo_index,
-            Ipv4Addr::new(127, 0, 0, 1),
-            8,
-            AddressScope::Host,
-        )
-        .await?;
+        add_ipv4_address(&handle, LOOPBACK_INTERFACE, lo_index, Ipv4Addr::new(127, 0, 0, 1), 8, AddressScope::Host)
+            .await?;
 
         set_link_up(&handle, GUEST_INTERFACE, eth0_index).await?;
         add_ipv4_address(
@@ -131,11 +123,7 @@ mod linux {
         add_default_route(&handle, GUEST_INTERFACE, eth0_index, bootstrap.gateway).await
     }
 
-    async fn set_link_up(
-        handle: &Handle,
-        name: &'static str,
-        ifindex: u32,
-    ) -> Result<(), NetworkError> {
+    async fn set_link_up(handle: &Handle, name: &'static str, ifindex: u32) -> Result<(), NetworkError> {
         // Equivalent to `ip link set dev <name> up`. LinkUnspec targets an
         // existing interface by index and sets only the IFF_UP flag.
         handle
@@ -143,10 +131,7 @@ mod linux {
             .set(LinkUnspec::new_with_index(ifindex).up().build())
             .execute()
             .await
-            .map_err(|err| NetworkError::SetLinkUp {
-                name,
-                source: netlink_error(err),
-            })
+            .map_err(|err| NetworkError::SetLinkUp { name, source: netlink_error(err) })
     }
 
     async fn link_index(handle: &Handle, name: &'static str) -> Result<u32, NetworkError> {
@@ -155,13 +140,8 @@ mod linux {
         // messages, but a name match should yield at most one interface.
         let mut links = handle.link().get().match_name(name.to_string()).execute();
 
-        let Some(link) = links
-            .try_next()
-            .await
-            .map_err(|err| NetworkError::QueryInterface {
-                name,
-                source: netlink_error(err),
-            })?
+        let Some(link) =
+            links.try_next().await.map_err(|err| NetworkError::QueryInterface { name, source: netlink_error(err) })?
         else {
             return Err(NetworkError::InterfaceNotFound { name });
         };
@@ -170,41 +150,27 @@ mod linux {
     }
 
     async fn add_ipv4_address(
-        handle: &Handle,
-        name: &'static str,
-        ifindex: u32,
-        address: Ipv4Addr,
-        prefix_len: u8,
-        scope: AddressScope,
+        handle: &Handle, name: &'static str, ifindex: u32, address: Ipv4Addr, prefix_len: u8, scope: AddressScope,
     ) -> Result<(), NetworkError> {
         // Equivalent to `ip address replace <address>/<prefix_len> dev <name>`.
         // `.replace()` makes boot idempotent when the address already exists.
-        let mut request = handle
-            .address()
-            .add(ifindex, IpAddr::V4(address), prefix_len)
-            .replace();
+        let mut request = handle.address().add(ifindex, IpAddr::V4(address), prefix_len).replace();
 
         // rtnetlink builds the common address attributes for us. Scope is the
         // one field this boot path needs to set explicitly: loopback is host
         // scope, while eth0 is reachable beyond this guest.
         request.message_mut().header.scope = scope;
 
-        request
-            .execute()
-            .await
-            .map_err(|err| NetworkError::AddIpv4Address {
-                name,
-                address,
-                prefix_len,
-                source: netlink_error(err),
-            })
+        request.execute().await.map_err(|err| NetworkError::AddIpv4Address {
+            name,
+            address,
+            prefix_len,
+            source: netlink_error(err),
+        })
     }
 
     async fn add_default_route(
-        handle: &Handle,
-        name: &'static str,
-        ifindex: u32,
-        gateway: Ipv4Addr,
+        handle: &Handle, name: &'static str, ifindex: u32, gateway: Ipv4Addr,
     ) -> Result<(), NetworkError> {
         // Equivalent to `ip route add default via <gateway> dev <name>`. The
         // destination prefix is left as the builder default, which is 0.0.0.0/0
@@ -217,16 +183,11 @@ mod linux {
 
         // The kernel ACK is awaited here, so boot fails immediately if Linux
         // rejects the route instead of discovering the missing path later.
-        handle
-            .route()
-            .add(route)
-            .execute()
-            .await
-            .map_err(|err| NetworkError::AddDefaultRoute {
-                name,
-                gateway,
-                source: netlink_error(err),
-            })
+        handle.route().add(route).execute().await.map_err(|err| NetworkError::AddDefaultRoute {
+            name,
+            gateway,
+            source: netlink_error(err),
+        })
     }
 
     fn netlink_error(err: rtnetlink::Error) -> io::Error {

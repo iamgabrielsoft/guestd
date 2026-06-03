@@ -5,7 +5,7 @@
 //! pseudo-filesystems, parses kernel command-line bootstrap settings, reports
 //! readiness to the host, and then waits for later supervisor work.
 
-use guestd::{cmdline, mounts, network, vsock, mmds};
+use guestd::{cmdline, mmds, mounts, network, vsock};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -24,7 +24,6 @@ enum BootError {
 
     #[error(transparent)]
     Network(#[from] network::NetworkError),
-
 
     #[error(transparent)]
     Mmds(#[from] mmds::MmdsError),
