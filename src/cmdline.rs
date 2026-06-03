@@ -96,8 +96,7 @@ pub enum ParseError {
 pub fn read_bootstrap() -> Result<Bootstrap, ReadError> {
     let file = File::open("/proc/cmdline")?;
     let mut raw = String::new();
-    file.take((MAX_CMDLINE_BYTES + 1) as u64)
-        .read_to_string(&mut raw)?;
+    file.take((MAX_CMDLINE_BYTES + 1) as u64).read_to_string(&mut raw)?;
 
     if raw.len() > MAX_CMDLINE_BYTES {
         return Err(ReadError::CmdlineTooLong);
@@ -206,9 +205,7 @@ fn parse_ipv4_with_prefix(value: &str) -> Result<(Ipv4Addr, u8), ParseError> {
 
     // IPv4 network prefixes are only valid from 0 to 32 bits. Parse as u8 first,
     // then reject numeric values outside the IPv4 range.
-    let prefix_len = prefix
-        .parse::<u8>()
-        .map_err(|_| ParseError::InvalidPrefixLen)?;
+    let prefix_len = prefix.parse::<u8>().map_err(|_| ParseError::InvalidPrefixLen)?;
 
     if prefix_len > 32 {
         return Err(ParseError::InvalidPrefixLen);
@@ -261,10 +258,7 @@ mod tests {
 
     #[test]
     fn rejects_missing_ipv4() {
-        assert_eq!(
-            parse("guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254"),
-            Err(ParseError::MissingIpv4)
-        );
+        assert_eq!(parse("guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254"), Err(ParseError::MissingIpv4));
     }
 
     #[test]
@@ -280,9 +274,7 @@ mod tests {
     #[test]
     fn rejects_invalid_prefix() {
         assert_eq!(
-            parse(
-                "guestd.ipv4=172.16.0.2/99 guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254"
-            ),
+            parse("guestd.ipv4=172.16.0.2/99 guestd.gateway=172.16.0.1 guestd.mmds=169.254.169.254"),
             Err(ParseError::InvalidPrefixLen)
         );
     }

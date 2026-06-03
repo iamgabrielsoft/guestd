@@ -65,10 +65,7 @@ pub struct Channels {
 /// Firecracker vsock listener, the guest kernel lacks vsock support, or the
 /// socket syscall/connect syscall returned an OS error.
 pub fn connect_channels() -> Result<Channels, VsockError> {
-    Ok(Channels {
-        control: connect_port(CONTROL_PORT)?,
-        log: connect_port(LOG_PORT)?,
-    })
+    Ok(Channels { control: connect_port(CONTROL_PORT)?, log: connect_port(LOG_PORT)? })
 }
 
 pub fn send_hello(channels: &mut Channels) -> Result<(), VsockError> {
@@ -76,24 +73,13 @@ pub fn send_hello(channels: &mut Channels) -> Result<(), VsockError> {
 }
 
 pub fn write_log(channels: &mut Channels, message: &[u8]) -> Result<(), VsockError> {
-    channels
-        .log
-        .write_all(message)
-        .map_err(|source| VsockError::WriteLog { source })
+    channels.log.write_all(message).map_err(|source| VsockError::WriteLog { source })
 }
 
-fn write_frame<W: Write>(
-    writer: &mut W,
-    kind: FrameKind,
-    payload: &[u8],
-) -> Result<(), VsockError> {
+fn write_frame<W: Write>(writer: &mut W, kind: FrameKind, payload: &[u8]) -> Result<(), VsockError> {
     let header = control::encode_header(kind, payload.len())?;
-    writer
-        .write_all(&header)
-        .map_err(|source| VsockError::WriteControl { source })?;
-    writer
-        .write_all(payload)
-        .map_err(|source| VsockError::WriteControl { source })
+    writer.write_all(&header).map_err(|source| VsockError::WriteControl { source })?;
+    writer.write_all(payload).map_err(|source| VsockError::WriteControl { source })
 }
 
 #[cfg(target_os = "linux")]
@@ -109,10 +95,7 @@ fn connect_port(port: u32) -> Result<File, VsockError> {
         let fd = libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
 
         if fd < 0 {
-            return Err(VsockError::CreateSocket {
-                port,
-                source: io::Error::last_os_error(),
-            });
+            return Err(VsockError::CreateSocket { port, source: io::Error::last_os_error() });
         }
 
         // Vsock addresses use a Context ID plus port instead of IP plus port.
