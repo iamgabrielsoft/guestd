@@ -1,6 +1,7 @@
+
+[![CI](https://github.com/spacescale/guestd/actions/workflows/CI.yaml/badge.svg)](https://github.com/spacescale/guestd/actions/workflows/CI.yaml)   
 # guestd
 
-[![CI](https://github.com/spacescale/guestd/actions/workflows/CI.yaml/badge.svg)](https://github.com/spacescale/guestd/actions/workflows/CI.yaml)
 
 `guestd` is the PID 1 guest runtime for SpaceScale Firecracker microVMs. It is the first userspace process inside the
 guest, so it owns the small amount of boot work needed before a workload or future Machine supervisor can run. `guestd`
