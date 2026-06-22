@@ -54,6 +54,8 @@ jobs:
             target/x86_64-unknown-linux-musl/release/guestd \
             dist/rootfs-x86_64.erofs
 
+      # Keep the rootfs image downloadable from CI runs for manual testing.
+      # Tagged releases build and publish their own rootfs asset separately.
       - uses: actions/upload-artifact@v6
         with:
           name: rootfs-x86_64
