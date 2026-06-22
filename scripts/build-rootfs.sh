@@ -18,7 +18,7 @@ install -m 0755 "$binary" "$rootfs/sbin/init"
 
 
 # Build a compressed erofs image from the rootfs tree and report the output path.
-mkfs.erofs --all-root -T 0 --all-time -z lz4 "$output" "$rootfs"
+mkfs.erofs --all-root -T 0 -z lz4 "$output" "$rootfs"
 echo "built $output"
 
 
