@@ -12,9 +12,9 @@ rootfs="$(mktemp -d)"
 trap 'rm -rf "$rootfs"' EXIT
 
 
-# Install the guest daemon as /sbin/init and create the minimal filesystem hierarchy.
+# Create the minimal filesystem hierarchy and install guestd as /sbin/init.
+mkdir -p "$rootfs"/{sbin,proc,sys,dev/pts,dev/mqueue,dev/shm,run,tmp}
 install -m 0755 "$binary" "$rootfs/sbin/init"
-mkdir -p "$rootfs"/{proc,sys,dev/pts,dev/mqueue,dev/shm,run,tmp}
 
 
 # Build a compressed erofs image from the rootfs tree and report the output path.
