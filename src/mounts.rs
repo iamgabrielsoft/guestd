@@ -12,13 +12,6 @@ use thiserror::Error;
 /// Errors that can occur while preparing essential guest filesystems.
 #[derive(Debug, Error)]
 pub enum MountError {
-    /// Creating the target directory for a mount failed.
-    #[error("failed to create mount point {target}")]
-    CreateMountPoint {
-        target: &'static str,
-        #[source]
-        source: io::Error,
-    },
 
     /// A static mount argument contained an interior NUL byte and cannot be
     /// passed to the C `mount(2)` ABI.
@@ -142,8 +135,6 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[
 /// Mounts the essential Linux pseudo-filesystems required by guestd.
 pub fn mount_essential() -> Result<(), MountError> {
     for spec in ESSENTIAL_MOUNTS {
-        std::fs::create_dir_all(spec.target)
-            .map_err(|source| MountError::CreateMountPoint { target: spec.target, source })?;
         mount_one(spec)?;
     }
 
