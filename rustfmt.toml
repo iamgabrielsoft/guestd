@@ -3,5 +3,4 @@ use_small_heuristics = "Max"
 style_edition = "2024"
 chain_width = 120
 fn_call_width = 120
-fn_args_layout = "Compressed"
-imports_granularity = "Crate"
+fn_params_layout = "Compressed"

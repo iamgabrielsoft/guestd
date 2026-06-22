@@ -12,7 +12,6 @@ use thiserror::Error;
 /// Errors that can occur while preparing essential guest filesystems.
 #[derive(Debug, Error)]
 pub enum MountError {
-
     /// A static mount argument contained an interior NUL byte and cannot be
     /// passed to the C `mount(2)` ABI.
     #[error("invalid C string for mount field {field}")]
