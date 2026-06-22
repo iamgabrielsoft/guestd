@@ -12,9 +12,9 @@ env:
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
 
 jobs:
-  test:
+  lint:
+    name: lint
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install
@@ -22,5 +22,41 @@ jobs:
       - run: sudo apt-get install -y musl-tools
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y musl-tools
       - run: cargo test --locked
-      - run: cargo build --release --target x86_64-unknown-linux-musl --locked
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y musl-tools erofs-utils
+
+      - name: Build static binary
+        run: cargo build --release --target x86_64-unknown-linux-musl --locked
+
+      - name: Build rootfs EROFS image
+        run: |
+          mkdir -p dist
+          ./scripts/build-rootfs.sh \
+            target/x86_64-unknown-linux-musl/release/guestd \
+            dist/rootfs-x86_64.erofs
+
+      # Keep the rootfs image downloadable from CI runs for manual testing.
+      # Tagged releases build and publish their own rootfs asset separately.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rootfs-x86_64
+          path: dist/rootfs-x86_64.erofs
