@@ -55,12 +55,20 @@ pub enum NetworkError {
         #[source]
         source: io::Error,
     },
+
+    #[error("failed to add MMDS route for {mmds_addr}: {source}")]
+    AddMmdsRoute {
+        mmds_addr: Ipv4Addr,
+        #[source]
+        source: io::Error,
+    },
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use futures_util::stream::TryStreamExt;
+    use rtnetlink::packet_route::route::{RouteMessage, RouteScope};
     use rtnetlink::packet_route::{address::AddressScope, route::RouteProtocol};
     use rtnetlink::{Handle, LinkUnspec, RouteMessageBuilder, new_connection};
     use std::net::IpAddr;
@@ -120,7 +128,8 @@ mod linux {
         )
         .await?;
 
-        add_default_route(&handle, GUEST_INTERFACE, eth0_index, bootstrap.gateway).await
+        add_default_route(&handle, GUEST_INTERFACE, eth0_index, bootstrap.gateway).await?;
+        add_mmds_route(&handle, eth0_index, bootstrap.mmds_addr).await
     }
 
     async fn set_link_up(handle: &Handle, name: &'static str, ifindex: u32) -> Result<(), NetworkError> {
@@ -188,6 +197,27 @@ mod linux {
             gateway,
             source: netlink_error(err),
         })
+    }
+
+    async fn add_mmds_route(handle: &Handle, ifindex: u32, mmds_addr: Ipv4Addr) -> Result<(), NetworkError> {
+        // Equivalent to `ip route add 169.254.169.254/32 dev eth0 scope link`.
+        // Firecracker intercepts traffic destined for the MMDS IP at the vNIC
+        // level. A direct link-scope host route is required so the kernel sends
+        // the packet straight out eth0 rather than routing through the gateway
+
+        let route = RouteMessageBuilder::<Ipv4Addr>::new()
+            .destination_prefix(mmds_addr, 32)
+            .output_interface(ifindex)
+            .protocol(RouteProtocol::Boot)
+            .scope(RouteScope::Link)
+            .build();
+
+        handle
+            .route()
+            .add(route)
+            .execute()
+            .await
+            .map_err(|err| NetworkError::AddMmdsRoute { mmds_addr, source: netlink_error(err) })
     }
 
     fn netlink_error(err: rtnetlink::Error) -> io::Error {
