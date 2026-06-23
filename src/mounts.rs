@@ -1,8 +1,10 @@
 //! Essential filesystem mounts for the guest init path.
 //!
-//! `guestd` runs as PID 1, so it must prepare the minimal Linux filesystem view
-//! before later boot phases and workloads rely on `/proc`, `/sys`, `/dev`, `/run`,
-//! and `/tmp`.
+//! `guestd` runs as PID 1 and mounts only what it directly needs for its own
+//! bootstrap: `/proc` to read kernel command-line settings.
+//!
+//! Workload filesystem environments (/dev, /sys, /tmp, /run, etc.) are set up
+//! by guestd when launching a workload, not at init time.
 
 #[cfg(target_os = "linux")]
 use std::ffi::CString;
@@ -50,83 +52,17 @@ struct MountSpec {
 }
 
 #[cfg(target_os = "linux")]
-// Minimal mount set required for a Linux guest userspace. Most mounts are locked
-// down with NOSUID/NODEV/NOEXEC because they expose kernel state or scratch
-// storage, not trusted executable program locations.
+// Mount set for guestd bootstrap. Only /proc is required — guestd reads
+// /proc/cmdline to obtain network settings from the kernel command line.
 const ESSENTIAL_MOUNTS: &[MountSpec] = &[
     MountSpec {
-        // /proc exposes process and kernel runtime state used by init code,
-        // diagnostics, and common userspace tools.
+        // /proc exposes process and kernel runtime state. guestd reads
+        // /proc/cmdline to obtain bootstrap network settings passed by scaled.
         target: "/proc",
         fstype: "proc",
         source: "proc",
         flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: None,
-    },
-    MountSpec {
-        // /sys exposes kernel device and subsystem metadata. It is mounted
-        // read/write for now because some early boot flows may need sysfs
-        // interaction, but execution and device interpretation stay disabled.
-        target: "/sys",
-        fstype: "sysfs",
-        source: "sysfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: None,
-    },
-    MountSpec {
-        // devtmpfs asks the kernel to populate basic device nodes. This keeps
-        // guestd from manually creating core devices like null, zero, or tty.
-        target: "/dev",
-        fstype: "devtmpfs",
-        source: "devtmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong,
-        data: Some("mode=0755"),
-    },
-    MountSpec {
-        // devpts provides pseudo-terminal devices under /dev/pts. The ptmx mode
-        // allows standard PTY allocation paths used by shells and SSH sessions.
-        target: "/dev/pts",
-        fstype: "devpts",
-        source: "devpts",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: Some("mode=620,ptmxmode=666"),
-    },
-    MountSpec {
-        // POSIX message queues live in their own kernel filesystem. It is a
-        // coordination surface, not a place to execute binaries or expose devices.
-        target: "/dev/mqueue",
-        fstype: "mqueue",
-        source: "mqueue",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: None,
-    },
-    MountSpec {
-        // /dev/shm is shared memory backed by tmpfs. 1777 matches normal Linux
-        // shared scratch semantics: world-writable with sticky-bit protection.
-        target: "/dev/shm",
-        fstype: "tmpfs",
-        source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: Some("mode=1777,size=64M"),
-    },
-    MountSpec {
-        // /run stores volatile runtime state such as pid files and sockets. It
-        // should disappear on reboot and should not allow devices or execution.
-        target: "/run",
-        fstype: "tmpfs",
-        source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: Some("mode=0755,size=16M"),
-    },
-    MountSpec {
-        // /tmp is writable scratch space. It allows execution because some build
-        // tools and package scripts expect executable temporaries unless a later
-        // policy decides to harden this further.
-        target: "/tmp",
-        fstype: "tmpfs",
-        source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
-        data: Some("mode=1777,size=64M"),
     },
 ];
 
