@@ -54,17 +54,15 @@ struct MountSpec {
 #[cfg(target_os = "linux")]
 // Mount set for guestd bootstrap. Only /proc is required — guestd reads
 // /proc/cmdline to obtain network settings from the kernel command line.
-const ESSENTIAL_MOUNTS: &[MountSpec] = &[
-    MountSpec {
-        // /proc exposes process and kernel runtime state. guestd reads
-        // /proc/cmdline to obtain bootstrap network settings passed by scaled.
-        target: "/proc",
-        fstype: "proc",
-        source: "proc",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
-        data: None,
-    },
-];
+const ESSENTIAL_MOUNTS: &[MountSpec] = &[MountSpec {
+    // /proc exposes process and kernel runtime state. guestd reads
+    // /proc/cmdline to obtain bootstrap network settings passed by scaled.
+    target: "/proc",
+    fstype: "proc",
+    source: "proc",
+    flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
+    data: None,
+}];
 
 #[cfg(target_os = "linux")]
 /// Mounts the essential Linux pseudo-filesystems required by guestd.
