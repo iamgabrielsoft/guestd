@@ -68,7 +68,7 @@ pub enum NetworkError {
 mod linux {
     use super::*;
     use futures_util::stream::TryStreamExt;
-    use rtnetlink::packet_route::route::{RouteMessage, RouteScope};
+    use rtnetlink::packet_route::route::{RouteScope};
     use rtnetlink::packet_route::{address::AddressScope, route::RouteProtocol};
     use rtnetlink::{Handle, LinkUnspec, RouteMessageBuilder, new_connection};
     use std::net::IpAddr;
