@@ -295,23 +295,23 @@ fn build_request(addr: Ipv4Addr, method: &str, path: &str, headers: &[(&'static 
 /// validation happen later after the status line, headers, and body boundary are
 /// identified.
 ///
-/// The reader is capped at `MAX_RESPONSE_BYTES + 1` bytes. Reading one extra
-/// byte lets guestd detect an oversized MMDS response without allowing an
-/// unbounded allocation during early boot.
+/// A single `read` call is used rather than `read_to_end` because Firecracker's
+/// MMDS does not close the TCP connection after responding. `read_to_end` would
+/// block until EOF and always time out. A single `read` returns as soon as the
+/// response bytes arrive, which is sufficient for the small MMDS responses
+/// returned during bootstrap.
 ///
-/// `Connection: close` in the request tells MMDS to close the TCP connection
-/// after the response, which gives `read_to_end` a clear stopping point.
+/// The buffer is capped at `MAX_RESPONSE_BYTES + 1` bytes. Allocating one extra
+/// byte lets guestd detect an oversized response without allowing an unbounded
+/// allocation during early boot.
 async fn read_response(stream: &mut TcpStream) -> Result<Vec<u8>, MmdsError> {
-    let mut response = Vec::with_capacity(1024);
-    let mut limited = stream.take((MAX_RESPONSE_BYTES + 1) as u64);
-
-    timed_io("read MMDS response", limited.read_to_end(&mut response)).await?;
-
-    if response.len() > MAX_RESPONSE_BYTES {
+    let mut buf = vec![0u8; MAX_RESPONSE_BYTES + 1];
+    let n = timed_io("read MMDS response", stream.read(&mut buf)).await?;
+    if n > MAX_RESPONSE_BYTES {
         return Err(MmdsError::ResponseTooLarge { max: MAX_RESPONSE_BYTES });
     }
-
-    Ok(response)
+    buf.truncate(n); // discard everything after byte n
+    Ok(buf)
 }
 
 /// Parses a raw MMDS HTTP response and returns only the response body.
