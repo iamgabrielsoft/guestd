@@ -44,16 +44,10 @@ jobs:
             target/x86_64-unknown-linux-musl/release/guestd \
             "dist/rootfs-${GITHUB_REF_NAME}-x86_64.erofs"
 
-      - name: Publish GitHub release
+      - name: Upload release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           binary="dist/guestd-${GITHUB_REF_NAME}-x86_64-linux-musl"
           rootfs="dist/rootfs-${GITHUB_REF_NAME}-x86_64.erofs"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$binary" "$rootfs" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$binary" "$rootfs" \
-              --title "guestd ${GITHUB_REF_NAME}" \
-              --notes "Binary and rootfs release for guestd ${GITHUB_REF_NAME}."
-          fi
+          gh release upload "$GITHUB_REF_NAME" "$binary" "$rootfs" --clobber
