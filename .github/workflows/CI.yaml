@@ -56,7 +56,7 @@ jobs:
 
       # Keep the rootfs image downloadable from CI runs for manual testing.
       # Tagged releases build and publish their own rootfs asset separately.
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: rootfs-x86_64
           path: dist/rootfs-x86_64.erofs
