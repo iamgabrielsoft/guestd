@@ -65,6 +65,87 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[MountSpec {
 }];
 
 #[cfg(target_os = "linux")]
+const WORKLOAD_MOUNT: MountSpec = MountSpec {
+    target: "/workload",
+    fstype: "erofs",
+    source: "/dev/vdb",
+    flags: libc::MS_RDONLY as libc::c_ulong | libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+    data: None,
+};
+
+#[cfg(target_os = "linux")]
+const WORKLOAD_ENV_MOUNTS: &[MountSpec] = &[
+    MountSpec {
+        target: "/workload/proc",
+        fstype: "proc",
+        source: "proc",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/sys",
+        fstype: "sysfs",
+        source: "sysfs",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/dev",
+        fstype: "devtmpfs",
+        source: "devtmpfs",
+        flags: libc::MS_NOSUID as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/dev/pts",
+        fstype: "devpts",
+        source: "devpts",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/dev/shm",
+        fstype: "tmpfs",
+        source: "shm",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/tmp",
+        fstype: "tmpfs",
+        source: "tmpfs",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+        data: None,
+    },
+    MountSpec {
+        target: "/workload/run",
+        fstype: "tmpfs",
+        source: "tmpfs",
+        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+        data: None,
+    },
+];
+
+#[cfg(target_os = "linux")]
+/// Mounts the workload runtime environment inside the workload root.
+///
+/// These mounts provide the standard Linux filesystem layout that workload
+/// binaries expect: /proc, /sys, /dev, /dev/pts, /dev/shm, /tmp, and /run.
+/// They are mounted inside `/workload/` so they appear at the correct paths
+/// after the child process chroots into the workload filesystem.
+pub fn mount_workload_env() -> Result<(), MountError> {
+    for spec in WORKLOAD_ENV_MOUNTS {
+        mount_one(spec)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn mount_workload_env() -> Result<(), MountError> {
+    Err(MountError::Unsupported)
+}
+
+#[cfg(target_os = "linux")]
 /// Mounts the essential Linux pseudo-filesystems required by guestd.
 pub fn mount_essential() -> Result<(), MountError> {
     for spec in ESSENTIAL_MOUNTS {
@@ -72,6 +153,21 @@ pub fn mount_essential() -> Result<(), MountError> {
     }
 
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+/// Mounts the workload EROFS image from `/dev/vdb` at `/workload`.
+///
+/// `scaled` attaches the materialized workload artifact as the second virtio-blk
+/// drive. The kernel exposes it as `/dev/vdb` inside the guest. This function
+/// mounts it read-only so guestd can later chroot the workload process into it
+pub fn mount_workload() -> Result<(), MountError> {
+    mount_one(&WORKLOAD_MOUNT)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn mount_workload() -> Result<(), MountError> {
+    Err(MountError::Unsupported)
 }
 
 #[cfg(not(target_os = "linux"))]

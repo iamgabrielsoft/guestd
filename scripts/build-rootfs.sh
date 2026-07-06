@@ -13,7 +13,7 @@ trap 'rm -rf "$rootfs"' EXIT
 
 
 # Create the minimal filesystem hierarchy and install guestd as /sbin/init.
-mkdir -p "$rootfs"/{sbin,proc,dev}
+mkdir -p "$rootfs"/{sbin,proc,dev,workload}
 install -m 0755 "$binary" "$rootfs/sbin/init"
 
 
