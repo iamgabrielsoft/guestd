@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2](https://github.com/spacescale/guestd/compare/v0.4.1...v0.4.2) (2026-07-06)
+
+
+### Bug Fixes
+
+* create devpts and shm mount points inside devtmpfs ([328964b](https://github.com/spacescale/guestd/commit/328964b134446e8717da7caf8ed63ce5e6424584))
+* create devpts and shm mount points inside devtmpfs ([4622b29](https://github.com/spacescale/guestd/commit/4622b29497aed370d07583be01a24cba13135556))
+
 ## [0.4.1](https://github.com/spacescale/guestd/compare/v0.4.0...v0.4.1) (2026-07-06)
 
 
