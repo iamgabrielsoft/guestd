@@ -140,7 +140,7 @@ pub fn mount_workload_env() -> Result<(), MountError> {
         // After devtmpfs is mounted at /workload/dev, create the subdirectories
         // that devpts and shm need as mount points. devtmpfs starts empty so
         // these don't exist yet.
-        if spec.target == "/workload/dev" {
+        if spec.target == "/workload/dev" && std::path::Path::new("/workload/dev").exists() {
             std::fs::create_dir_all("/workload/dev/pts")
                 .map_err(|e| MountError::Mount { target: "/workload/dev/pts", source: e })?;
             std::fs::create_dir_all("/workload/dev/shm")
@@ -232,6 +232,10 @@ fn mount_one(spec: &MountSpec) -> Result<(), MountError> {
     // for this setup path because the goal is for the mount to exist.
     if err.raw_os_error() == Some(libc::EBUSY) {
         return Ok(());
+    }
+
+    if err.raw_os_error() == Some(libc::ENOENT) {
+        return Ok(()); // mount point doesn't exist in image skip
     }
 
     Err(MountError::Mount { target: spec.target, source: err })
