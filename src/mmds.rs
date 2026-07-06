@@ -15,6 +15,8 @@
 //! identifier. It intentionally avoids general HTTP client behavior so early boot
 //! failures stay easy to reason about.
 
+use serde::Deserialize;
+use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::Ipv4Addr;
@@ -78,6 +80,39 @@ pub enum MmdsError {
 
     #[error("MMDS returned an empty microvm_id")]
     EmptyMicrovmId,
+
+    #[error("failed to parse MMDS runtime metadata: {0}")]
+    InvalidRuntime(#[from] serde_json::Error),
+}
+
+/// Workload launch configuration deserialized from the MMDS `/runtime` path.
+///
+/// `scaled` writes this as a nested JSON object in the MMDS metadata document.
+/// guestd only needs the fields required to mount and exec the workload.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RuntimeConfig {
+    /// The command to execute. `command[0]` is the executable path, rest are args.
+    #[serde(default)]
+    pub command: Vec<String>,
+
+    /// Working directory for the child process (relative to workload root).
+    pub working_dir: Option<String>,
+
+    /// Numeric UID string to run the workload as (e.g. "0" for root).
+    pub user: Option<String>,
+
+    /// Environment variables to pass to the child process.
+    pub env: Option<HashMap<String, String>>,
+
+    /// Reference to the attached workload EROFS drive.
+    pub artifact: Option<ArtifactRef>,
+}
+
+/// Metadata about the attached workload block device.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ArtifactRef {
+    pub digest: String,
+    pub format: String,
 }
 
 /// Minimal Firecracker MMDSv2 HTTP client used by guestd.
@@ -137,6 +172,18 @@ impl Client {
         let microvm_id = self.fetch_microvm_id(&token).await?;
 
         Ok(BootMetadata { version, microvm_id })
+    }
+
+    /// Fetches the workload runtime configuration from MMDS.
+    ///
+    /// `scaled` writes the runtime contract as a JSON object at the `/runtime`
+    /// path. This method requests an MMDSv2 token, reads `/runtime`, and
+    /// deserializes the JSON body into a [`RuntimeConfig`].
+    pub async fn fetch_runtime(&self) -> Result<RuntimeConfig, MmdsError> {
+        let token = self.fetch_token().await?;
+        let body = self.request("GET", "/runtime", &[("X-metadata-token", token.as_str())]).await?;
+        let config: RuntimeConfig = serde_json::from_str(&body)?;
+        Ok(config)
     }
 
     /// Requests a fresh MMDSv2 session token from Firecracker.
