@@ -136,6 +136,16 @@ const WORKLOAD_ENV_MOUNTS: &[MountSpec] = &[
 pub fn mount_workload_env() -> Result<(), MountError> {
     for spec in WORKLOAD_ENV_MOUNTS {
         mount_one(spec)?;
+
+        // After devtmpfs is mounted at /workload/dev, create the subdirectories
+        // that devpts and shm need as mount points. devtmpfs starts empty so
+        // these don't exist yet.
+        if spec.target == "/workload/dev" {
+            std::fs::create_dir_all("/workload/dev/pts")
+                .map_err(|e| MountError::Mount { target: "/workload/dev/pts", source: e })?;
+            std::fs::create_dir_all("/workload/dev/shm")
+                .map_err(|e| MountError::Mount { target: "/workload/dev/shm", source: e })?;
+        }
     }
     Ok(())
 }
