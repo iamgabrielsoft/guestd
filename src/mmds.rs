@@ -181,7 +181,9 @@ impl Client {
     /// deserializes the JSON body into a [`RuntimeConfig`].
     pub async fn fetch_runtime(&self) -> Result<RuntimeConfig, MmdsError> {
         let token = self.fetch_token().await?;
-        let body = self.request("GET", "/runtime", &[("X-metadata-token", token.as_str())]).await?;
+        let body = self
+            .request("GET", "/runtime", &[("X-metadata-token", token.as_str()), ("Accept", "application/json")])
+            .await?;
         let config: RuntimeConfig = serde_json::from_str(&body)?;
         Ok(config)
     }
