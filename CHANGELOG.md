@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/spacescale/guestd/compare/v0.4.0...v0.4.1) (2026-07-06)
+
+
+### Bug Fixes
+
+* add Accept header to MMDS runtime fetch ([e213521](https://github.com/spacescale/guestd/commit/e213521575a7e6d349a72585369dbd8f564fb83c))
+
 ## [0.3.0](https://github.com/spacescale/guestd/compare/v0.2.4...v0.3.0) (2026-07-06)
 
 
