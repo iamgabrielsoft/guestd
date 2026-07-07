@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3](https://github.com/spacescale/guestd/compare/v0.4.2...v0.4.3) (2026-07-06)
+
+
+### Bug Fixes
+
+* skip workload env mounts when target dir does not exist ([f5e86d5](https://github.com/spacescale/guestd/commit/f5e86d51cbaf1906845ab7935251face40ac8968))
+* skip workload env mounts when target dir does not exist ([effdce1](https://github.com/spacescale/guestd/commit/effdce14b1a6d401402616b9ffec07d5e6e22fbe))
+
 ## [0.4.2](https://github.com/spacescale/guestd/compare/v0.4.1...v0.4.2) (2026-07-06)
 
 
