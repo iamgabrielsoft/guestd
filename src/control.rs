@@ -4,6 +4,7 @@
 //! owns the wire format only: magic bytes, version, frame kinds, and header
 //! encoding. Socket connection and writes live in `vsock`.
 
+use serde::Serialize;
 use thiserror::Error;
 
 /// Magic bytes at the start of every guestd control frame.
@@ -35,6 +36,11 @@ pub enum FrameKind {
     Hello = 1,
     /// Fatal reports an unrecoverable guest-side startup error before shutdown.
     Fatal = 2,
+    /// Exit reports the supervised workload's terminal status before shutdown.
+    ///
+    /// Payload is JSON encoded by [`encode_terminal_payload`]. `scaled` must
+    /// understand this frame kind to update workload status on the host.
+    Exit = 3,
 }
 
 /// Encodes the fixed 10-byte guestd control-frame header expected by `scaled`.
@@ -67,6 +73,40 @@ pub fn encode_header(kind: FrameKind, payload_len: usize) -> Result<[u8; HEADER_
     Ok(header)
 }
 
+/// JSON payload for an [`FrameKind::Exit`] control frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum TerminalPayload {
+    /// Workload called `exit(2)` or returned from `main`.
+    Exited { exit_code: i32 },
+    /// Workload died from an unhandled signal.
+    Signaled { signal: i32 },
+}
+
+/// Encodes the terminal workload status as JSON for an Exit control frame.
+pub fn encode_terminal_payload(status: std::process::ExitStatus) -> Result<Vec<u8>, serde_json::Error> {
+    let payload = if let Some(code) = status.code() {
+        TerminalPayload::Exited { exit_code: code }
+    } else {
+        terminal_payload_for_signal(status)
+    };
+
+    serde_json::to_vec(&payload)
+}
+
+fn terminal_payload_for_signal(status: std::process::ExitStatus) -> TerminalPayload {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+
+        if let Some(signal) = status.signal() {
+            return TerminalPayload::Signaled { signal };
+        }
+    }
+
+    TerminalPayload::Exited { exit_code: -1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +125,44 @@ mod tests {
             encode_header(FrameKind::Fatal, 5).unwrap(),
             [b'S', b'C', b'D', b'T', PROTOCOL_VERSION, FrameKind::Fatal as u8, 0, 0, 0, 5]
         );
+    }
+
+    #[test]
+    fn encodes_exit_header() {
+        assert_eq!(
+            encode_header(FrameKind::Exit, 12).unwrap(),
+            [b'S', b'C', b'D', b'T', PROTOCOL_VERSION, FrameKind::Exit as u8, 0, 0, 0, 12]
+        );
+    }
+
+    #[test]
+    fn encodes_exited_terminal_payload() {
+        let status = exit_status_from_code(0);
+        let payload = encode_terminal_payload(status).unwrap();
+        assert_eq!(payload, br#"{"exit_code":0}"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn encodes_signaled_terminal_payload() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let status = std::process::ExitStatus::from_raw(15);
+        let payload = encode_terminal_payload(status).unwrap();
+        assert_eq!(payload, br#"{"signal":15}"#);
+    }
+
+    fn exit_status_from_code(code: i32) -> std::process::ExitStatus {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(code << 8)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = code;
+            std::process::ExitStatus::default()
+        }
     }
 
     #[cfg(target_pointer_width = "64")]

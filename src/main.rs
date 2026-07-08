@@ -6,7 +6,7 @@
 //! written to the vsock log channel before the process exits so the host can
 //! capture it in guestd.log for diagnosis.
 
-use guestd::{cmdline, mmds, mounts, network, vsock};
+use guestd::{cmdline, control, mmds, mounts, network, vsock};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -46,6 +46,15 @@ enum LaunchError {
     #[error("failed to spawn workload: {0}")]
     Spawn(#[source] std::io::Error),
 
+    #[error("failed to encode terminal status: {0}")]
+    EncodeTerminal(#[from] serde_json::Error),
+
+    #[error("failed to wait on workload: {0}")]
+    Wait(#[source] std::io::Error),
+
+    #[error("failed to power off guest: {0}")]
+    Reboot(#[source] std::io::Error),
+
     #[cfg(not(target_os = "linux"))]
     #[error("workload launch requires Linux")]
     Unsupported,
@@ -66,12 +75,17 @@ async fn main() -> Result<(), BootError> {
     }
     .await
     {
-        let msg = format!("guestd: fatal: {}\n", e);
-        let _ = vsock::write_log(&mut channels, msg.as_bytes());
+        report_fatal(&mut channels, &e);
         return Err(e);
     }
 
-    wait_forever().await
+    unreachable!("run_workload powers off the guest on success");
+}
+
+fn report_fatal(channels: &mut vsock::Channels, err: &BootError) {
+    let msg = format!("guestd: fatal: {err}\n");
+    let _ = vsock::write_log(channels, msg.as_bytes());
+    let _ = vsock::send_fatal(channels, err.to_string().as_bytes());
 }
 
 async fn boot() -> Result<mmds::RuntimeConfig, BootError> {
@@ -93,18 +107,42 @@ async fn run_workload(channels: &mut vsock::Channels, config: &mmds::RuntimeConf
     mounts::mount_workload()?;
     mounts::mount_workload_env()?;
 
-    let child = spawn_workload(config)?;
+    let mut child = spawn_workload(config)?;
     let pid = child.id().unwrap_or(0);
 
     let msg = format!("guestd: workload launched pid={}\n", pid);
     vsock::write_log(channels, msg.as_bytes())?;
 
-    // Child handle is intentionally forgotten. guestd as PID 1 will reap all
-    // children via wait. Proper terminal status reporting is issue #8
+    let status = child.wait().await.map_err(LaunchError::Wait)?;
+    let payload = control::encode_terminal_payload(status).map_err(|e| BootError::Launch(e.into()))?;
+    vsock::send_exit(channels, &payload)?;
 
-    std::mem::forget(child);
+    vsock::write_log(channels, b"guestd: workload exited\n")?;
+
+    power_off().map_err(LaunchError::Reboot)?;
+    unreachable!("power_off returns only on failure");
+}
+
+#[cfg(target_os = "linux")]
+fn power_off() -> Result<(), std::io::Error> {
+    // SAFETY: sync(2) and reboot(2) are the standard Linux sequence for
+    // requesting a clean power-off from PID 1 inside a microVM.
+    let sync_rc = unsafe { libc::sync() };
+    if sync_rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let reboot_rc = unsafe { libc::reboot(libc::LINUX_REBOOT_CMD_POWER_OFF) };
+    if reboot_rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
 
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn power_off() -> Result<(), std::io::Error> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "power off requires Linux"))
 }
 
 #[cfg(target_os = "linux")]
@@ -149,9 +187,4 @@ fn spawn_workload(config: &mmds::RuntimeConfig) -> Result<tokio::process::Child,
 #[cfg(not(target_os = "linux"))]
 fn spawn_workload(_config: &mmds::RuntimeConfig) -> Result<tokio::process::Child, LaunchError> {
     Err(LaunchError::Unsupported)
-}
-
-async fn wait_forever() -> ! {
-    std::future::pending::<()>().await;
-    unreachable!("pending future returned")
 }

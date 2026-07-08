@@ -72,6 +72,14 @@ pub fn send_hello(channels: &mut Channels) -> Result<(), VsockError> {
     write_frame(&mut channels.control, FrameKind::Hello, &[])
 }
 
+pub fn send_fatal(channels: &mut Channels, payload: &[u8]) -> Result<(), VsockError> {
+    write_frame(&mut channels.control, FrameKind::Fatal, payload)
+}
+
+pub fn send_exit(channels: &mut Channels, payload: &[u8]) -> Result<(), VsockError> {
+    write_frame(&mut channels.control, FrameKind::Exit, payload)
+}
+
 pub fn write_log(channels: &mut Channels, message: &[u8]) -> Result<(), VsockError> {
     channels.log.write_all(message).map_err(|source| VsockError::WriteLog { source })
 }
@@ -148,5 +156,19 @@ mod tests {
         write_frame(&mut out, FrameKind::Fatal, b"fatal").unwrap();
 
         assert_eq!(out, [b'S', b'C', b'D', b'T', 1, 2, 0, 0, 0, 5, b'f', b'a', b't', b'a', b'l', ]);
+    }
+
+    #[test]
+    fn writes_exit_frame_with_payload() {
+        let mut out = Vec::new();
+        write_frame(&mut out, FrameKind::Exit, br#"{"exit_code":0}"#).unwrap();
+
+        assert_eq!(
+            out,
+            [
+                b'S', b'C', b'D', b'T', 1, 3, 0, 0, 0, 15, b'{', b'"', b'e', b'x', b'i', b't', b'_', b'c', b'o',
+                b'd', b'e', b'"', b':', b'0', b'}',
+            ]
+        );
     }
 }
