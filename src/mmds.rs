@@ -11,9 +11,9 @@
 //! route required by Firecracker.
 //!
 //! This module owns only the small guest-side MMDSv2 protocol needed during
-//! bootstrap: request a session token, read the version, and read the microVM
-//! identifier. It intentionally avoids general HTTP client behavior so early boot
-//! failures stay easy to reason about.
+//! bootstrap: request a session token, read the metadata document, and extract
+//! the workload launch contract. It intentionally avoids general HTTP client
+//! behavior so early boot failures stay easy to reason about.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -31,17 +31,6 @@ const MMDS_PORT: u16 = 80;
 const TOKEN_TTL_SECONDS: u32 = 21_600;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
-
-/// Boot metadata read from Firecracker MMDS during guest startup.
-///
-/// `scaled` writes these values before starting the microVM. guestd reads them
-/// after the network path is configured so later supervisor code can identify
-/// which microVM instance it is managing without trusting local mutable files.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BootMetadata {
-    pub version: u32,
-    pub microvm_id: String,
-}
 
 /// Errors returned while reading boot metadata from Firecracker MMDS.
 #[derive(Debug, Error)]
@@ -85,14 +74,20 @@ pub enum MmdsError {
     InvalidRuntime(#[from] serde_json::Error),
 }
 
-/// Workload launch configuration deserialized from the MMDS `/runtime` path.
+/// Workload launch configuration read from the Firecracker MMDS metadata document.
 ///
-/// `scaled` writes this as a nested JSON object in the MMDS metadata document.
-/// guestd only needs the fields required to mount and exec the workload.
-#[derive(Debug, Clone, Deserialize)]
+/// `scaled` writes `version`, `microvm_id`, and a nested `runtime` object into
+/// MMDS before boot. guestd reads the full document in one request and keeps
+/// only the fields required to identify the VM and mount/exec the workload.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfig {
+    /// Metadata schema version written by `scaled`.
+    pub version: u32,
+
+    /// Stable microVM identifier for host/guest correlation.
+    pub microvm_id: String,
+
     /// The command to execute. `command[0]` is the executable path, rest are args.
-    #[serde(default)]
     pub command: Vec<String>,
 
     /// Working directory for the child process (relative to workload root).
@@ -109,18 +104,35 @@ pub struct RuntimeConfig {
 }
 
 /// Metadata about the attached workload block device.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ArtifactRef {
     pub digest: String,
     pub format: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MmdsDocument {
+    version: String,
+    microvm_id: String,
+    runtime: RuntimePayload,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RuntimePayload {
+    #[serde(default)]
+    command: Vec<String>,
+    working_dir: Option<String>,
+    user: Option<String>,
+    env: Option<HashMap<String, String>>,
+    artifact: Option<ArtifactRef>,
 }
 
 /// Minimal Firecracker MMDSv2 HTTP client used by guestd.
 ///
 /// The client stores only the MMDS IPv4 address because Firecracker exposes MMDS
 /// through plain HTTP on port 80 inside the guest. It does not cache tokens or
-/// metadata; each boot metadata fetch creates a fresh MMDSv2 token and reads the
-/// fields needed for early guest identity.
+/// metadata; each fetch creates a fresh MMDSv2 token and reads the metadata
+/// document written by `scaled`.
 #[derive(Debug, Clone, Copy)]
 pub struct Client {
     addr: Ipv4Addr,
@@ -141,51 +153,56 @@ impl Client {
     /// The client is intentionally small and `Copy`; callers can pass it around
     /// without sharing sockets, tokens, or mutable state between boot steps.
     ///
-    /// Use [`Client::fetch_boot_metadata`] after guest networking has installed
-    /// the MMDS host route, otherwise the first TCP connection attempt will fail
-    /// or time out.
+    /// Use [`Client::fetch_runtime`] after guest networking has installed the
+    /// MMDS host route, otherwise the first TCP connection attempt will fail or
+    /// time out.
     pub const fn new(addr: Ipv4Addr) -> Self {
         Self { addr }
     }
 
-    /// Fetches the boot metadata guestd needs from Firecracker MMDSv2.
+    /// Fetches the metadata document guestd needs from Firecracker MMDSv2.
     ///
-    /// The method first requests an MMDSv2 session token from
-    /// `/latest/api/token`, then uses that token to read the metadata fields
-    /// written by `scaled`: `version` and `microvm_id`.
+    /// The method requests one MMDSv2 session token, then reads the full metadata
+    /// document from `/`. `scaled` writes `version`, `microvm_id`, and a nested
+    /// `runtime` object into that document before boot.
     ///
     /// Each network operation is bounded by a short timeout so boot fails with a
     /// precise [`MmdsError`] instead of hanging indefinitely when MMDS is not
     /// enabled, the route is missing, or Firecracker rejects the request.
     ///
-    /// Successful responses are expected to be small UTF-8 HTTP bodies. The
-    /// client rejects oversized responses, malformed HTTP status lines,
-    /// non-success status codes, an empty token, an unparsable version, and an
-    /// empty `microvm_id`.
-    ///
     /// This function does not retry. Retry policy belongs to the caller because
     /// early boot failures should usually stay visible instead of being hidden by
     /// repeated metadata requests.
-    pub async fn fetch_boot_metadata(&self) -> Result<BootMetadata, MmdsError> {
-        let token = self.fetch_token().await?;
-        let version = self.fetch_version(&token).await?;
-        let microvm_id = self.fetch_microvm_id(&token).await?;
-
-        Ok(BootMetadata { version, microvm_id })
-    }
-
-    /// Fetches the workload runtime configuration from MMDS.
-    ///
-    /// `scaled` writes the runtime contract as a JSON object at the `/runtime`
-    /// path. This method requests an MMDSv2 token, reads `/runtime`, and
-    /// deserializes the JSON body into a [`RuntimeConfig`].
     pub async fn fetch_runtime(&self) -> Result<RuntimeConfig, MmdsError> {
         let token = self.fetch_token().await?;
-        let body = self
-            .request("GET", "/runtime", &[("X-metadata-token", token.as_str()), ("Accept", "application/json")])
-            .await?;
-        let config: RuntimeConfig = serde_json::from_str(&body)?;
-        Ok(config)
+        let body =
+            self.request("GET", "/", &[("X-metadata-token", token.as_str()), ("Accept", "application/json")]).await?;
+        Self::parse_runtime_document(&body)
+    }
+
+    /// Parses the full MMDS metadata document written by `scaled`.
+    fn parse_runtime_document(body: &str) -> Result<RuntimeConfig, MmdsError> {
+        let document: MmdsDocument = serde_json::from_str(body)?;
+
+        let version = document.version.trim();
+        let version = version
+            .parse::<u32>()
+            .map_err(|source| MmdsError::InvalidVersion { value: version.to_string(), source })?;
+
+        let microvm_id = document.microvm_id.trim().to_string();
+        if microvm_id.is_empty() {
+            return Err(MmdsError::EmptyMicrovmId);
+        }
+
+        Ok(RuntimeConfig {
+            version,
+            microvm_id,
+            command: document.runtime.command,
+            working_dir: document.runtime.working_dir,
+            user: document.runtime.user,
+            env: document.runtime.env,
+            artifact: document.runtime.artifact,
+        })
     }
 
     /// Requests a fresh MMDSv2 session token from Firecracker.
@@ -213,55 +230,6 @@ impl Client {
         }
 
         Ok(token)
-    }
-
-    /// Reads the boot metadata schema version from MMDS.
-    ///
-    /// `scaled` writes `version` into the MMDS metadata document before the VM
-    /// starts. Firecracker exposes top-level metadata keys as HTTP paths, so this
-    /// method reads `/version` using the MMDSv2 session token created by
-    /// [`Client::fetch_token`].
-    ///
-    /// The response body is expected to be a small UTF-8 integer such as `1`.
-    /// Surrounding whitespace is ignored because MMDS responses may include plain
-    /// text formatting details that are not part of the value.
-    ///
-    /// A successful parse returns the metadata schema version as `u32`. Empty,
-    /// non-numeric, negative, or out-of-range values fail with
-    /// [`MmdsError::InvalidVersion`].
-    ///
-    /// Network, timeout, malformed HTTP, and non-success status failures are
-    /// returned by the lower-level request path.
-    async fn fetch_version(&self, token: &str) -> Result<u32, MmdsError> {
-        let body = self.request("GET", "/version", &[("X-metadata-token", token)]).await?;
-
-        let value = body.trim();
-
-        value.parse::<u32>().map_err(|source| MmdsError::InvalidVersion { value: value.to_string(), source })
-    }
-
-    /// Reads the SpaceScale microVM identifier from MMDS.
-    ///
-    /// `scaled` writes `microvm_id` into the MMDS metadata document before the
-    /// guest starts. Firecracker exposes that top-level key as the HTTP path
-    /// `/microvm_id`, and MMDSv2 requires the session token from
-    /// [`Client::fetch_token`] to be sent in the `X-metadata-token` header.
-    ///
-    /// The response body is owned by this function, so `trim()` first creates a
-    /// borrowed whitespace-free view and `to_string()` then copies that view into
-    /// an owned [`String`] that can safely be returned after the body is dropped.
-    ///
-    /// An empty identifier is rejected because later supervisor code needs a
-    /// stable control-plane identity for logs, lifecycle events, and host/guest
-    /// correlation.
-    async fn fetch_microvm_id(&self, token: &str) -> Result<String, MmdsError> {
-        let body = self.request("GET", "/microvm_id", &[("X-metadata-token", token)]).await?;
-        let microvm_id = body.trim().to_string();
-        if microvm_id.is_empty() {
-            return Err(MmdsError::EmptyMicrovmId);
-        }
-
-        Ok(microvm_id)
     }
 
     /// Sends one minimal HTTP request to the Firecracker MMDS endpoint.
@@ -450,6 +418,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn builds_token_request() {
@@ -477,14 +446,46 @@ mod tests {
     }
 
     #[test]
-    fn rejects_error_status() {
-        let err = parse_response(
-            "GET",
-            "/microvm_id",
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 7\r\n\r\nmissing".to_vec(),
-        )
-        .unwrap_err();
+    fn parses_runtime_document() {
+        let body = r#"{
+            "version": "1",
+            "microvm_id": "vm-123",
+            "runtime": {
+                "command": ["node", "server.js"],
+                "working_dir": "/app",
+                "user": "1000",
+                "env": {"FOO": "bar"},
+                "artifact": {"digest": "sha256:abc", "format": "erofs"}
+            }
+        }"#;
 
-        assert!(matches!(err, MmdsError::HttpStatus { method: "GET", path: "/microvm_id", status: 404, .. }));
+        let config = Client::parse_runtime_document(body).unwrap();
+
+        assert_eq!(
+            config,
+            RuntimeConfig {
+                version: 1,
+                microvm_id: "vm-123".to_string(),
+                command: vec!["node".to_string(), "server.js".to_string()],
+                working_dir: Some("/app".to_string()),
+                user: Some("1000".to_string()),
+                env: Some(HashMap::from([("FOO".to_string(), "bar".to_string())])),
+                artifact: Some(ArtifactRef { digest: "sha256:abc".to_string(), format: "erofs".to_string() }),
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_empty_microvm_id_in_runtime_document() {
+        let body = r#"{"version":"1","microvm_id":"  ","runtime":{}}"#;
+        let err = Client::parse_runtime_document(body).unwrap_err();
+        assert!(matches!(err, MmdsError::EmptyMicrovmId));
+    }
+
+    #[test]
+    fn rejects_invalid_version_in_runtime_document() {
+        let body = r#"{"version":"nope","microvm_id":"vm-1","runtime":{}}"#;
+        let err = Client::parse_runtime_document(body).unwrap_err();
+        assert!(matches!(err, MmdsError::InvalidVersion { .. }));
     }
 }
