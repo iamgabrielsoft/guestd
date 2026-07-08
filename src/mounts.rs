@@ -156,8 +156,8 @@ pub fn mount_workload_env() -> Result<(), MountError> {
 }
 
 #[cfg(target_os = "linux")]
-/// Mounts the essential Linux pseudo-filesystems required by guestd.
-pub fn mount_essential() -> Result<(), MountError> {
+/// Mounts the init-time Linux pseudo-filesystems required by guestd itself.
+pub fn mount_init() -> Result<(), MountError> {
     for spec in ESSENTIAL_MOUNTS {
         mount_one(spec)?;
     }
@@ -181,8 +181,8 @@ pub fn mount_workload() -> Result<(), MountError> {
 }
 
 #[cfg(not(target_os = "linux"))]
-/// Reports that essential guest filesystem setup requires Linux.
-pub fn mount_essential() -> Result<(), MountError> {
+/// Reports that init-time guest filesystem setup requires Linux.
+pub fn mount_init() -> Result<(), MountError> {
     Err(MountError::Unsupported)
 }
 
