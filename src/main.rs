@@ -2,8 +2,8 @@
 //!
 //! The entrypoint starts a current-thread async runtime, verifies it is running
 //! as PID 1, connects the guest-to-host vsock channels, sends the hello frame,
-//! then delegates the rest of the boot sequence to `boot`. Any error from `boot`
-//! is written to the vsock log channel before the process exits so the host can
+//! then runs `boot` followed by `run_workload`. Any error from either step is
+//! written to the vsock log channel before the process exits so the host can
 //! capture it in guestd.log for diagnosis.
 
 use guestd::{cmdline, mmds, mounts, network, vsock};
@@ -60,7 +60,12 @@ async fn main() -> Result<(), BootError> {
     let mut channels = vsock::connect_channels()?;
     vsock::send_hello(&mut channels)?;
 
-    if let Err(e) = boot(&mut channels).await {
+    if let Err(e) = async {
+        let config = boot().await?;
+        run_workload(&mut channels, &config).await
+    }
+    .await
+    {
         let msg = format!("guestd: fatal: {}\n", e);
         let _ = vsock::write_log(&mut channels, msg.as_bytes());
         return Err(e);
@@ -69,17 +74,18 @@ async fn main() -> Result<(), BootError> {
     wait_forever().await
 }
 
-async fn boot(channels: &mut vsock::Channels) -> Result<(), BootError> {
-    mounts::mount_essential()?;
+async fn boot() -> Result<mmds::RuntimeConfig, BootError> {
+    mounts::mount_init()?;
 
     let bootstrap = cmdline::read_bootstrap()?;
 
     network::configure(bootstrap).await?;
+
     let client = mmds::Client::new(bootstrap.mmds_addr);
-    let _metadata = client.fetch_boot_metadata().await?;
+    Ok(client.fetch_runtime().await?)
+}
 
-    let config = client.fetch_runtime().await?;
-
+async fn run_workload(channels: &mut vsock::Channels, config: &mmds::RuntimeConfig) -> Result<(), BootError> {
     if config.command.is_empty() {
         return Err(BootError::Launch(LaunchError::EmptyCommand));
     }
@@ -87,7 +93,7 @@ async fn boot(channels: &mut vsock::Channels) -> Result<(), BootError> {
     mounts::mount_workload()?;
     mounts::mount_workload_env()?;
 
-    let child = spawn_workload(&config)?;
+    let child = spawn_workload(config)?;
     let pid = child.id().unwrap_or(0);
 
     let msg = format!("guestd: workload launched pid={}\n", pid);
@@ -97,8 +103,6 @@ async fn boot(channels: &mut vsock::Channels) -> Result<(), BootError> {
     // children via wait. Proper terminal status reporting is issue #8
 
     std::mem::forget(child);
-
-    vsock::write_log(channels, b"guestd: bootstrap ready\n")?;
 
     Ok(())
 }
