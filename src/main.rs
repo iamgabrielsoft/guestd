@@ -127,9 +127,9 @@ async fn run_workload(channels: &mut vsock::Channels, config: &mmds::RuntimeConf
 fn power_off() -> Result<(), std::io::Error> {
     // SAFETY: sync(2) and reboot(2) are the standard Linux sequence for
     // requesting a clean power-off from PID 1 inside a microVM.
-    let sync_rc = unsafe { libc::sync() };
-    if sync_rc != 0 {
-        return Err(std::io::Error::last_os_error());
+    // sync(2) returns void on Linux, so only reboot(2) can fail here.
+    unsafe {
+        libc::sync();
     }
 
     let reboot_rc = unsafe { libc::reboot(libc::LINUX_REBOOT_CMD_POWER_OFF) };
