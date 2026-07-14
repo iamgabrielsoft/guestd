@@ -3,8 +3,9 @@
 //! `guestd` runs as PID 1 and mounts only what it directly needs for its own
 //! bootstrap: `/proc` to read kernel command-line settings.
 //!
-//! Workload filesystem environments (/dev, /sys, /tmp, /run, etc.) are set up
-//! by guestd when launching a workload, not at init time.
+//! Workload filesystem environments (/dev, /sys, etc.) are set up by guestd
+//! when launching a workload, not at init time. Writable paths come from an
+//! overlayfs with a tmpfs upper layer over the read-only EROFS lower layer.
 
 #[cfg(target_os = "linux")]
 use std::ffi::CString;
@@ -27,6 +28,14 @@ pub enum MountError {
     #[error("failed to mount {target}")]
     Mount {
         target: &'static str,
+        #[source]
+        source: io::Error,
+    },
+
+    /// Failed to create a directory needed as a mount point or overlay layer.
+    #[error("failed to prepare directory {path}")]
+    PrepareDir {
+        path: &'static str,
         #[source]
         source: io::Error,
     },
@@ -65,8 +74,8 @@ const ESSENTIAL_MOUNTS: &[MountSpec] = &[MountSpec {
 }];
 
 #[cfg(target_os = "linux")]
-const WORKLOAD_MOUNT: MountSpec = MountSpec {
-    target: "/workload",
+const WORKLOAD_LOWER: MountSpec = MountSpec {
+    target: "/mnt/lower",
     fstype: "erofs",
     source: "/dev/vdb",
     flags: libc::MS_RDONLY as libc::c_ulong | libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
@@ -74,6 +83,26 @@ const WORKLOAD_MOUNT: MountSpec = MountSpec {
 };
 
 #[cfg(target_os = "linux")]
+const WORKLOAD_UPPER: MountSpec = MountSpec {
+    target: "/mnt/upper",
+    fstype: "tmpfs",
+    source: "tmpfs",
+    flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+    data: Some("size=50%"),
+};
+
+#[cfg(target_os = "linux")]
+const WORKLOAD_OVERLAY: MountSpec = MountSpec {
+    target: "/workload",
+    fstype: "overlay",
+    source: "overlay",
+    flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
+    data: Some("lowerdir=/mnt/lower,upperdir=/mnt/upper/upper,workdir=/mnt/upper/work"),
+};
+
+#[cfg(target_os = "linux")]
+// Pseudo-filesystems the workload needs after chroot. Writable paths such as
+// /tmp, /run, /var/log, and /dev/shm are covered by the overlay upper layer.
 const WORKLOAD_ENV_MOUNTS: &[MountSpec] = &[
     MountSpec {
         target: "/workload/proc",
@@ -103,48 +132,36 @@ const WORKLOAD_ENV_MOUNTS: &[MountSpec] = &[
         flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NOEXEC as libc::c_ulong,
         data: None,
     },
-    MountSpec {
-        target: "/workload/dev/shm",
-        fstype: "tmpfs",
-        source: "shm",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
-        data: None,
-    },
-    MountSpec {
-        target: "/workload/tmp",
-        fstype: "tmpfs",
-        source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
-        data: None,
-    },
-    MountSpec {
-        target: "/workload/run",
-        fstype: "tmpfs",
-        source: "tmpfs",
-        flags: libc::MS_NOSUID as libc::c_ulong | libc::MS_NODEV as libc::c_ulong,
-        data: None,
-    },
 ];
+
+#[cfg(target_os = "linux")]
+fn prepare_dir(path: &'static str) -> Result<(), MountError> {
+    std::fs::create_dir_all(path).map_err(|source| MountError::PrepareDir { path, source })
+}
 
 #[cfg(target_os = "linux")]
 /// Mounts the workload runtime environment inside the workload root.
 ///
-/// These mounts provide the standard Linux filesystem layout that workload
-/// binaries expect: /proc, /sys, /dev, /dev/pts, /dev/shm, /tmp, and /run.
-/// They are mounted inside `/workload/` so they appear at the correct paths
-/// after the child process chroots into the workload filesystem.
+/// These mounts provide the standard Linux pseudo-filesystems that workload
+/// binaries expect: /proc, /sys, /dev, and /dev/pts. They are mounted inside
+/// `/workload/` so they appear at the correct paths after the child process
+/// chroots into the overlay-merged workload filesystem.
 pub fn mount_workload_env() -> Result<(), MountError> {
+    // Scratch images may omit these directories; create them in the overlay
+    // upper layer so the subsequent mounts have a target.
+    prepare_dir("/workload/proc")?;
+    prepare_dir("/workload/sys")?;
+    prepare_dir("/workload/dev")?;
+
     for spec in WORKLOAD_ENV_MOUNTS {
         mount_one(spec)?;
 
-        // After devtmpfs is mounted at /workload/dev, create the subdirectories
-        // that devpts and shm need as mount points. devtmpfs starts empty so
-        // these don't exist yet.
+        // After devtmpfs is mounted at /workload/dev, create the subdirectory
+        // that devpts needs as a mount point. Also create /dev/shm so apps that
+        // expect the path can write into the overlay upper layer.
         if spec.target == "/workload/dev" && std::path::Path::new("/workload/dev").exists() {
-            std::fs::create_dir_all("/workload/dev/pts")
-                .map_err(|e| MountError::Mount { target: "/workload/dev/pts", source: e })?;
-            std::fs::create_dir_all("/workload/dev/shm")
-                .map_err(|e| MountError::Mount { target: "/workload/dev/shm", source: e })?;
+            prepare_dir("/workload/dev/pts")?;
+            prepare_dir("/workload/dev/shm")?;
         }
     }
     Ok(())
@@ -166,13 +183,24 @@ pub fn mount_init() -> Result<(), MountError> {
 }
 
 #[cfg(target_os = "linux")]
-/// Mounts the workload EROFS image from `/dev/vdb` at `/workload`.
+/// Mounts the workload filesystem as a writable overlay at `/workload`.
 ///
 /// `scaled` attaches the materialized workload artifact as the second virtio-blk
 /// drive. The kernel exposes it as `/dev/vdb` inside the guest. This function
-/// mounts it read-only so guestd can later chroot the workload process into it
+/// mounts that image read-only as the overlay lower layer, places a tmpfs upper
+/// layer on top, and mounts the merged overlay at `/workload` so guestd can
+/// chroot the workload process into a fully writable root filesystem. Writes are
+/// ephemeral and discarded when the guest exits.
 pub fn mount_workload() -> Result<(), MountError> {
-    mount_one(&WORKLOAD_MOUNT)
+    mount_one(&WORKLOAD_LOWER)?;
+    mount_one(&WORKLOAD_UPPER)?;
+
+    // Overlay requires upperdir and workdir on the same filesystem, and they
+    // must be distinct. Create both inside the upper tmpfs.
+    prepare_dir("/mnt/upper/upper")?;
+    prepare_dir("/mnt/upper/work")?;
+
+    mount_one(&WORKLOAD_OVERLAY)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -232,10 +260,6 @@ fn mount_one(spec: &MountSpec) -> Result<(), MountError> {
     // for this setup path because the goal is for the mount to exist.
     if err.raw_os_error() == Some(libc::EBUSY) {
         return Ok(());
-    }
-
-    if err.raw_os_error() == Some(libc::ENOENT) {
-        return Ok(()); // mount point doesn't exist in image skip
     }
 
     Err(MountError::Mount { target: spec.target, source: err })

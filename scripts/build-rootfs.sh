@@ -13,7 +13,9 @@ trap 'rm -rf "$rootfs"' EXIT
 
 
 # Create the minimal filesystem hierarchy and install guestd as /sbin/init.
-mkdir -p "$rootfs"/{sbin,proc,dev,workload}
+# /mnt/lower and /mnt/upper are staging mount points for the workload overlay:
+# EROFS lower layer, tmpfs upper layer, then overlay merged at /workload.
+mkdir -p "$rootfs"/{sbin,proc,dev,workload,mnt/lower,mnt/upper}
 install -m 0755 "$binary" "$rootfs/sbin/init"
 
 
